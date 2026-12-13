@@ -1,0 +1,10 @@
+# The entry is main.ts, lib/, vendor/, dashboard/, screenshots/ and docs. Everything below is local
+# working state: the kit and its sealed input, generated output, scratch probes and the transcripts bundle.
+node_modules/
+out/
+out2/
+scratch/
+tmp/
+token-radar-01-kit/
+kit.tar.gz
+*.log

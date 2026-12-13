@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Radar: pre-token protocols ranked by implied value</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<main class="shell">
+  <header class="top">
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <div>
+        <h1>Token Radar</h1>
+        <p class="tag">What a protocol's token would be worth if its record stayed as it is, fitted on the snapshot's own live-token multiples.</p>
+      </div>
+    </div>
+    <div class="top-meta" id="meta"></div>
+  </header>
+
+  <section class="lede" aria-labelledby="lede-h">
+    <div>
+      <h2 id="lede-h">Every protocol that records no token, ranked by implied value.</h2>
+      <p id="lede-p"></p>
+      <p class="note" id="lede-note"></p>
+    </div>
+    <div class="facts" id="facts"></div>
+  </section>
+
+  <section class="panel model" id="model" aria-labelledby="model-h">
+    <div class="model-head">
+      <h2 id="model-h">The value model</h2>
+      <p class="note">Ridge regression of log(multiple) on the snapshot's live-token protocols. The multiple is market cap over TVL; implied value is TVL times the fitted multiple.</p>
+    </div>
+    <div class="model-grid">
+      <div>
+        <h3>Coefficients</h3>
+        <table class="mini">
+          <thead><tr><th>term</th><th class="num">coefficient</th><th class="num">std error</th></tr></thead>
+          <tbody id="coef-body"></tbody>
+        </table>
+        <p class="note" id="coef-note"></p>
+      </div>
+      <div>
+        <h3>Calibration</h3>
+        <table class="mini">
+          <thead><tr><th class="num">predicted</th><th class="num">observed</th><th class="num">n</th></tr></thead>
+          <tbody id="calib-body"></tbody>
+        </table>
+        <p class="note">Geometric mean multiple per predicted bin, in-sample on the live set.</p>
+      </div>
+      <div>
+        <h3>Ablation: 5-fold CV</h3>
+        <table class="mini">
+          <thead><tr><th>variant</th><th class="num">k</th><th class="num">MAE</th><th class="num">med APE</th></tr></thead>
+          <tbody id="ablate-body"></tbody>
+        </table>
+        <p class="note">Each fold fits on four fifths of the live set and scores the fifth. Lower is better.</p>
+      </div>
+    </div>
+    <p class="formula" id="formula"></p>
+  </section>
+
+  <section class="controls" id="controls" aria-label="Board controls">
+    <div class="field">
+      <label for="q">Search</label>
+      <input id="q" type="search" placeholder="name, slug, chain, category" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="category">Category</label>
+      <select id="category"><option value="all">All categories</option></select>
+    </div>
+    <div class="tabs" role="group" aria-label="Token status">
+      <button type="button" data-tab="pre" aria-pressed="true">Pre-token</button>
+      <button type="button" data-tab="watch" aria-pressed="false">Watchlist</button>
+      <button type="button" data-tab="live" aria-pressed="false">Live tokens</button>
+    </div>
+    <span class="count" id="count"></span>
+  </section>
+
+  <section class="panel" id="board" aria-labelledby="board-h">
+    <div class="board-head">
+      <h2 id="board-h">The board</h2>
+      <p class="note" id="board-note"></p>
+    </div>
+    <div class="table-wrap">
+      <table class="board">
+        <thead>
+          <tr>
+            <th class="num"><button type="button" data-sort="rank">#</button></th>
+            <th><button type="button" data-sort="name">Protocol</button></th>
+            <th class="num"><button type="button" data-sort="tvl">TVL</button></th>
+            <th class="num"><button type="button" data-sort="multiple">Multiple</button></th>
+            <th class="num"><button type="button" data-sort="implied">Implied value</button></th>
+            <th class="num"><button type="button" data-sort="age">Age</button></th>
+            <th class="num"><button type="button" data-sort="growth">7d</button></th>
+          </tr>
+        </thead>
+        <tbody id="board-body"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <p>Implied values are this entry's own claim, never make.fun's, and they do not predict whether or when a token is issued. Snapshot data from DefiLlama's protocol index; every number on the page is computed from it by main.ts and lib/model.ts.</p>
+  </footer>
+</main>
+
+<aside class="detail" id="detail" hidden aria-labelledby="detail-name">
+  <div class="detail-head">
+    <div>
+      <p class="sub" id="detail-slug"></p>
+      <h2 id="detail-name"></h2>
+    </div>
+    <button type="button" class="close" id="detail-close">Close</button>
+  </div>
+  <div id="detail-body"></div>
+</aside>
+
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
