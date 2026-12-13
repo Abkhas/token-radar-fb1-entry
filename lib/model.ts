@@ -71,6 +71,15 @@ export interface CalibrationBin {
   n: number;
 }
 
+/** One held-out run: the model fitted on one half of the live set and scored on the other. */
+export interface HoldoutResult {
+  split: string;
+  n_train: number;
+  n_test: number;
+  mae: number;
+  median_ape: number;
+}
+
 /** The fitted model and every number the page reports beside it. */
 export interface FittedModel {
   terms: Term[];
@@ -83,11 +92,21 @@ export interface FittedModel {
   cv_median_ape: number;
   calibration: CalibrationBin[];
   variants: Variant[];
+  holdout: HoldoutResult[];
   multiple_at_10m: number;
   multiple_median: number;
   observed_median_multiple: number;
   observed_p10_multiple: number;
   observed_p90_multiple: number;
+}
+
+/** How alive a token-less protocol looks from its record alone: the ghost check. */
+export type GhostStatus = 'active' | 'thin' | 'unknown';
+
+/** The two ways to farm one protocol: the steady path and the fast one. */
+export interface FarmFork {
+  steady: string;
+  fast: string;
 }
 
 /** A farm step: what to do, what it costs and how long it takes, as one sentence. */
@@ -110,8 +129,12 @@ export interface BoardRow {
   watchlist: boolean;
   token_status: 'pre-token';
   implied_value_usd: number;
+  implied_low_usd: number;
+  implied_high_usd: number;
   multiple: number;
+  ghost: GhostStatus;
   farm_steps: string[];
+  farm_fork: FarmFork;
 }
 
 /** The dashboard's view of one board row. */
@@ -309,6 +332,30 @@ export function multipleOf(keys: string[], beta: number[], f: Features, p: Snaps
   return Math.exp(v.reduce((a, x, i) => a + x * beta[i]!, 0));
 }
 
+/**
+ * The held-out check, run twice: the live set split by position into two halves, the model
+ * fitted on one half and scored on the other, then the halves swapped. Unlike 5-fold CV these
+ * two runs share no training row with their test rows, and the page reports both, not the better.
+ */
+export function holdoutTwice(live: SnapshotProtocol[], f: Features, asOf: string, keys: string[]): HoldoutResult[] {
+  const out: HoldoutResult[] = [];
+  const runs: [string, number][] = [
+    ['fit on evens, test on odds', 1],
+    ['fit on odds, test on evens', 0],
+  ];
+  for (const [split, testParity] of runs) {
+    const train = live.filter((_, i) => i % 2 !== testParity);
+    const test = live.filter((_, i) => i % 2 === testParity);
+    if (train.length === 0 || test.length === 0) continue;
+    const { beta } = fitRidge(train.map((p) => vectorOf(keys, p, f, asOf)), train.map(targetOf), LAMBDA);
+    const errors = test.map((p) => vectorOf(keys, p, f, asOf).reduce((a, x, i) => a + x * beta[i]!, 0) - targetOf(p));
+    const mae = errors.reduce((a, e) => a + Math.abs(e), 0) / errors.length;
+    const apes = errors.map((e) => Math.abs(Math.expm1(e))).sort((a, b) => a - b);
+    out.push({ split, n_train: train.length, n_test: test.length, mae, median_ape: apes[Math.floor(apes.length / 2)] ?? 0 });
+  }
+  return out;
+}
+
 /** Cross-validated error of one variant: 5 folds by position, each fit on the other four. */
 export function crossValidate(
   live: SnapshotProtocol[],
@@ -429,6 +476,7 @@ export function fitModel(snapshot: Snapshot): FittedModel {
     cv_median_ape: chosen.cv_median_ape,
     calibration: calibrationOf(live, f, asOf, keys, beta),
     variants,
+    holdout: holdoutTwice(live, f, asOf, keys),
     multiple_at_10m: atTenM,
     multiple_median: atMedian,
     observed_median_multiple: median(multiples),
@@ -504,16 +552,36 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
   return `Deposit $${capital} of USDC into ${p.name} on ${chain} and keep the position open.`;
 }
 
+/** The ghost check: a protocol with no chain recorded is unknown, below the floor is thin. */
+export function ghostOf(p: SnapshotProtocol, floor: number): GhostStatus {
+  if (p.chains.length === 0) return 'unknown';
+  return p.tvl_usd >= floor ? 'active' : 'thin';
+}
+
+/** The farm fork: the same protocol, two commitments, each with its cost and its hold. */
+export function farmFork(p: SnapshotProtocol, age: number | null): FarmFork {
+  const chain = p.chains.length > 0 ? p.chains[0]! : 'its main chain';
+  const capital = capitalFor(p.tvl_usd);
+  const hold = holdFor(age);
+  const kind = (p.category ?? 'protocol').toLowerCase();
+  return {
+    steady: `Steady: $${capital} in ${kind.includes('lend') || kind.includes('stable') ? 'a lend of USDC' : 'the main position'} on ${chain} for ${hold + 30} days, one action a week.`,
+    fast: `Fast: $${capital * 2} over two actions a week on ${chain} for ${Math.max(14, hold - 15)} days, then withdraw.`,
+  };
+}
+
 /**
  * A farm plan in concrete steps, each with its cost and its time, derived only from the
  * protocol's own figures: category, chains, TVL and age decide the action, the capital and
- * the hold. The board carries these strings, so the page shows exactly what the board holds.
+ * the hold, and the fork is the one choice the plan leaves to the farmer. The board carries
+ * these strings, so the page shows exactly what the board holds.
  */
-export function farmSteps(p: SnapshotProtocol, age: number | null): string[] {
+export function farmPlan(p: SnapshotProtocol, age: number | null): { steps: string[]; fork: FarmFork } {
   const chain = p.chains.length > 0 ? p.chains[0]! : 'its main chain';
   const capital = capitalFor(p.tvl_usd);
   const hold = holdFor(age);
   const gas = capital >= 150 ? 8 : 4;
+  const fork = farmFork(p, age);
   const steps: FarmStepData[] = [
     {
       action: 'Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.',
@@ -532,6 +600,11 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): string[] {
       time: `${hold} days`,
     },
     {
+      action: `Pick one fork after the first week and keep it: ${fork.steady} ${fork.fast}`,
+      cost: 'the fork changes the capital and the hold, not the fee',
+      time: '5 minutes to decide',
+    },
+    {
       action: "Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.",
       cost: 'no fee to check, and never pay to claim',
       time: '10 minutes',
@@ -542,7 +615,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): string[] {
       time: '5 minutes',
     },
   ];
-  return steps.map((s) => `${s.action} Cost: ${s.cost}. Time: ${s.time}.`);
+  return { steps: steps.map((s) => `${s.action} Cost: ${s.cost}. Time: ${s.time}.`), fork };
 }
 
 /** Rank board rows by implied value, then TVL, then slug, and number them 1..N. */
@@ -566,6 +639,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const ranked = rankRows(early, (p) => p.tvl_usd * modelMultiple(p, model, asOf));
   const board: BoardRow[] = ranked.map(({ p, implied }, i) => {
     const age = ageDays(p.listed_at, asOf);
+    const plan = farmPlan(p, age);
     return {
       rank: i + 1,
       slug: p.slug,
@@ -578,8 +652,12 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       watchlist: watch.has(p.slug),
       token_status: 'pre-token',
       implied_value_usd: implied,
+      implied_low_usd: Math.max(1, Math.round(p.tvl_usd * model.observed_p10_multiple)),
+      implied_high_usd: Math.max(1, Math.round(p.tvl_usd * model.observed_p90_multiple)),
       multiple: +modelMultiple(p, model, asOf).toFixed(6),
-      farm_steps: farmSteps(p, age),
+      ghost: ghostOf(p, snapshot.floor_usd),
+      farm_steps: plan.steps,
+      farm_fork: plan.fork,
     };
   });
 

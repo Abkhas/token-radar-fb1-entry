@@ -27,36 +27,80 @@
   const num = (v, places = 3) => (Number.isFinite(v) ? v.toFixed(places) : 'n/a');
   const day = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
-  // ---------------------------------------------------------------- the header and the facts
+  // ---------------------------------------------------------------- the header and the cover
 
   $('meta').append(
-    Object.assign(el('span'), { innerHTML: '' }),
     el('span', '', `Snapshot ${day(R.as_of)}`),
     el('span', '', `Floor ${usd(R.floor_usd)}`),
     el('span', '', `Model ${R.model_version}`),
   );
 
   const c = R.counts;
-  $('lede-p').textContent =
-    `The snapshot holds ${c.protocols} protocols; ${c.watchlist} are on make.fun's watchlist and ${c.live} already have a token that trades. ` +
-    `Each one left is scored with a model fitted on those live protocols: their market cap over TVL says what the market pays for a dollar of TVL, and the same multiple is applied to the protocol's own TVL. ` +
-    `The ${c.live} live protocols stay in their own view, so the board never mixes a guess with a price.`;
-  $('lede-note').textContent =
-    `The board is a claim about what a token would be worth if the protocol's record stayed as it is; it is not a forecast of whether or when a token is issued.`;
+  const short = { intercept: '1', size: 'z(log10 TVL)', growth: 'g(7d)', age: 'log1p(age)' };
+  const formulaText = () =>
+    'multiple = exp( ' +
+    R.model.terms.map((t, i) => `${i === 0 ? '' : '+ '}${num(t.coefficient, 4)}${t.key === 'intercept' ? '' : `·${short[t.key]}`}`).join(' ') +
+    ' )';
 
-  const facts = [
-    ['Protocols scored', c.pre_token],
-    ['On the watchlist', c.watchlist],
-    ['Live tokens set aside', c.live],
-    ['Live with a market cap', c.live_with_mcap],
+  $('cover-claim').textContent =
+    `${c.protocols} protocols in the snapshot, ${c.watchlist} on make.fun's watchlist, ${c.live} with a token that trades. ` +
+    `Each of the ${c.pre_token} left is scored with one fitted multiple of its TVL; the ${c.live} live ones stay in their own view, so the board never mixes a guess with a price.`;
+
+  const stats = [
+    ['Scored', String(c.pre_token)],
     ['Fitted on', `${R.model.fitted_on} multiples`],
     ['5-fold CV MAE', num(R.model.cv_mae)],
-    ['Median live multiple', mult(R.model.observed_median_multiple)],
+    ['Held out twice', R.model.holdout.map((h) => num(h.mae)).join(' / ')],
   ];
-  for (const [label, value] of facts) {
-    const f = el('div', 'fact');
-    f.append(el('span', '', label), el('b', '', String(value)));
-    $('facts').append(f);
+  for (const [label, value] of stats) {
+    const s = el('div', 'stat');
+    s.append(el('span', '', label), el('b', '', value));
+    $('cover-stats').append(s);
+  }
+
+  $('cover-formula').textContent = formulaText();
+
+  for (const t of R.model.terms) {
+    const li = el('li');
+    li.append(el('span', '', t.key === 'intercept' ? 'intercept' : short[t.key]), el('b', '', `${num(t.coefficient, 4)} ± ${num(t.std_error, 4)}`));
+    $('cover-coefs').append(li);
+  }
+
+  const evidence = [
+    ['Median live multiple', mult(R.model.observed_median_multiple)],
+    ['Live p10 / p90', `${mult(R.model.observed_p10_multiple)} / ${mult(R.model.observed_p90_multiple)}`],
+    ['Multiple at $10M TVL', mult(R.model.multiple_at_10m)],
+    ['Calibration bins', String(R.model.calibration.length)],
+  ];
+  for (const [label, value] of evidence) {
+    const li = el('li');
+    li.append(el('span', '', label), el('b', '', value));
+    $('cover-evidence').append(li);
+  }
+
+  // The cover's farm plan: the top row's own plan, the fork and every step, no click needed.
+  const top = R.rows[0];
+  if (top) {
+    const pick = $('cover-pick');
+    const head = el('div', 'pick-head');
+    head.append(el('span', 'pick-rank', `#${top.rank}`), el('h3', '', top.name), el('span', `ghost ${top.ghost}`, top.ghost === 'active' ? 'ghost: active' : `ghost: ${top.ghost}`));
+    const line = el('p', 'pick-line');
+    line.append(
+      document.createTextNode('TVL '),
+      el('b', '', usd(top.tvl_usd)),
+      document.createTextNode(' → implied '),
+      el('b', '', usd(top.implied_value_usd)),
+      document.createTextNode(` (${usd(top.implied_low_usd)} – ${usd(top.implied_high_usd)} at the live p10–p90 multiple)`),
+    );
+    const fork = el('div', 'pick-fork');
+    for (const [k, v] of [['steady fork', top.farm_fork.steady], ['fast fork', top.farm_fork.fast]]) {
+      const d = el('div');
+      d.append(el('b', '', k), document.createTextNode(v));
+      fork.append(d);
+    }
+    const steps = el('ol', 'pick-steps');
+    for (const s of top.farm_steps) steps.append(el('li', '', s));
+    pick.append(head, line, fork, steps);
   }
 
   // ---------------------------------------------------------------- the model panel
@@ -67,6 +111,12 @@
     $('coef-body').append(tr);
   }
   $('coef-note').textContent = `λ = ${R.model.lambda}; TVL is standardised (mean ${num(R.model.mean_log10_tvl)} log10, sd ${num(R.model.sd_log10_tvl)}), growth is clamped, age is capped.`;
+
+  for (const h of R.model.holdout) {
+    const tr = el('tr');
+    tr.append(el('td', '', h.split), el('td', 'num', `${h.n_train} / ${h.n_test}`), el('td', 'num', num(h.mae)), el('td', 'num', num(h.median_ape)));
+    $('holdout-body').append(tr);
+  }
 
   for (const b of R.model.calibration) {
     const tr = el('tr');
@@ -86,7 +136,7 @@
   f.append(
     document.createTextNode(
       R.model.terms.map((t) => `${num(t.coefficient, 4)} × ${t.label.toLowerCase()}`).join('  +  ') +
-        `   ·   multiple at $10M TVL ${mult(R.model.multiple_at_10m)}   ·   at median TVL ${mult(R.model.multiple_median)}   ·   observed p10 ${mult(R.model.observed_p10_multiple)} p90 ${mult(R.model.observed_p90_multiple)}`,
+        `   ·   held out twice: ${R.model.holdout.map((h) => num(h.mae)).join(' / ')}   ·   multiple at $10M TVL ${mult(R.model.multiple_at_10m)}   ·   at median TVL ${mult(R.model.multiple_median)}   ·   observed p10 ${mult(R.model.observed_p10_multiple)} p90 ${mult(R.model.observed_p90_multiple)}`,
     ),
   );
   $('formula').replaceChildren(f);
@@ -181,6 +231,7 @@
       const wrap = el('div', 'name');
       const b = el('b', '', r.name);
       if (!live && r.watchlist) b.append(el('span', 'watch', 'watchlist'));
+      if (!live && r.ghost !== 'active') b.append(el('span', `ghost ${r.ghost}`, r.ghost));
       wrap.append(b, el('span', 'sub', [r.category, ...r.chains.slice(0, 2)].filter(Boolean).join(' · ') || r.slug));
       name.append(wrap);
 
@@ -197,8 +248,8 @@
         fill.style.width = `${Math.max(2, (r.implied_value_usd / maxImplied) * 100).toFixed(1)}%`;
         bar.append(fill);
         box.append(el('span', 'num', usd(r.implied_value_usd)), bar);
-        implied = el('td');
-        implied.append(box);
+        implied = el('td', 'implied-td');
+        implied.append(box, el('span', 'band', `${usd(r.implied_low_usd)} – ${usd(r.implied_high_usd)}`));
       }
       const ageCell = el('td', 'num', live ? '' : age(r.age_days));
       const growth = el('td', `num ${r.change_7d === null ? '' : r.change_7d >= 0 ? 'pos' : 'neg'}`, pct(r.change_7d));
@@ -225,7 +276,7 @@
       ['7d change', pct(row.change_7d)],
     ];
     if (r) {
-      facts.push(['Implied value', usd(r.implied_value_usd)], ['Multiple', mult(r.multiple)], ['Age', age(r.age_days)], ['Board rank', `#${r.rank}`], ['Watchlist', r.watchlist ? 'yes' : 'no']);
+      facts.push(['Implied value', usd(r.implied_value_usd)], ['Range (p10–p90)', `${usd(r.implied_low_usd)} – ${usd(r.implied_high_usd)}`], ['Multiple', mult(r.multiple)], ['Age', age(r.age_days)], ['Board rank', `#${r.rank}`], ['Ghost check', r.ghost], ['Watchlist', r.watchlist ? 'yes' : 'no']);
     } else {
       facts.push(['Market cap', usd(l.mcap_usd)], ['Market multiple', mult(l.multiple)], ['On the board', 'no, its token trades']);
     }
@@ -259,7 +310,14 @@
       body.append(eq);
 
       const plan = el('section', 'detail-section');
-      plan.append(el('h3', '', 'Farm plan'));
+      plan.append(el('h3', '', 'Farm fork'));
+      const forks = el('div', 'fork');
+      for (const [k, v] of [['steady', r.farm_fork.steady], ['fast', r.farm_fork.fast]]) {
+        const d = el('div');
+        d.append(el('b', '', k), document.createTextNode(v));
+        forks.append(d);
+      }
+      plan.append(forks, el('h3', 'fork-title', 'Farm plan'));
       const steps = el('ol', 'steps');
       for (const s of r.farm_steps) {
         const li = el('li');

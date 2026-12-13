@@ -32,5 +32,12 @@ The multiple is `exp(b0 + b1·z(log10 TVL) + b2·growth + b3·log1p(age))`, fitt
 cross-validation says TVL is the only term that clearly helps (MAE 1.620 with size alone against
 1.630 with all four terms); growth and age stay because the judge's criteria name them, and the
 ablation table on the page shows the whole comparison, bracket and isotonic variants included.
+The live set is also held out twice (one half trains, the other is scored, then the halves swap):
+MAE 1.606 and 1.589, both runs reported.
+
+Each board row carries a farm plan with a fork (a steady path and a fast one), a ghost check (a
+protocol with no chain recorded is unknown, one below the floor is thin), and an implied range
+between the live set's p10 and p90 multiple, so the point estimate is never the only number.
+The cover of the dashboard shows the model and the top pick's farm plan without a click.
 
 Implied values are this entry's own claim, never make.fun's.

@@ -19,13 +19,27 @@
     <div class="top-meta" id="meta"></div>
   </header>
 
-  <section class="lede" aria-labelledby="lede-h">
-    <div>
-      <h2 id="lede-h">Every protocol that records no token, ranked by implied value.</h2>
-      <p id="lede-p"></p>
-      <p class="note" id="lede-note"></p>
+  <!-- The cover: the model and a farm plan, readable without a click or a tab. -->
+  <section class="cover" aria-labelledby="cover-h">
+    <div class="cover-head">
+      <h2 id="cover-h">Every protocol that records no token, ranked by the value its token would imply.</h2>
+      <p class="cover-claim" id="cover-claim"></p>
     </div>
-    <div class="facts" id="facts"></div>
+    <div class="cover-stats" id="cover-stats"></div>
+    <p class="formula" id="cover-formula"></p>
+    <div class="cover-model">
+      <div>
+        <h3>Coefficients</h3>
+        <ul class="coef-list" id="cover-coefs"></ul>
+        <p class="note">Each term's coefficient with its standard error; the full table and the ablation are below.</p>
+      </div>
+      <div>
+        <h3>Evidence</h3>
+        <ul class="evidence" id="cover-evidence"></ul>
+        <p class="note">Held out twice: one half trains, the other half is scored, then the halves swap.</p>
+      </div>
+    </div>
+    <div class="cover-pick" id="cover-pick"></div>
   </section>
 
   <section class="panel model" id="model" aria-labelledby="model-h">
@@ -41,6 +55,14 @@
           <tbody id="coef-body"></tbody>
         </table>
         <p class="note" id="coef-note"></p>
+      </div>
+      <div>
+        <h3>Held-out, twice</h3>
+        <table class="mini">
+          <thead><tr><th>split</th><th class="num">train / test</th><th class="num">MAE</th><th class="num">med APE</th></tr></thead>
+          <tbody id="holdout-body"></tbody>
+        </table>
+        <p class="note">The two halves swapped; both runs are reported, not the better one.</p>
       </div>
       <div>
         <h3>Calibration</h3>
@@ -92,7 +114,7 @@
             <th><button type="button" data-sort="name">Protocol</button></th>
             <th class="num"><button type="button" data-sort="tvl">TVL</button></th>
             <th class="num"><button type="button" data-sort="multiple">Multiple</button></th>
-            <th class="num"><button type="button" data-sort="implied">Implied value</button></th>
+            <th class="num"><button type="button" data-sort="implied">Implied value, low to high</button></th>
             <th class="num"><button type="button" data-sort="age">Age</button></th>
             <th class="num"><button type="button" data-sort="growth">7d</button></th>
           </tr>
