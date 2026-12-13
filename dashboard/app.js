@@ -26,6 +26,11 @@
   const age = (d) => (d === null ? 'n/a' : d >= 730 ? `${(d / 365).toFixed(1)}y` : `${d}d`);
   const num = (v, places = 3) => (Number.isFinite(v) ? v.toFixed(places) : 'n/a');
   const signed = (v) => (Number.isFinite(v) ? `${v >= 0 ? '+' : '\u2212'}$${Math.abs(v).toFixed(0)}` : 'n/a');
+  const rate = (v) =>
+    !Number.isFinite(v) ? 'n/a' : Math.abs(v) >= 1 ? `${v >= 0 ? '+' : '\u2212'}$${Math.abs(v).toFixed(2)}/h` : `${v >= 0 ? '+' : '\u2212'}\u00a2${(Math.abs(v) * 100).toFixed(1)}/h`;
+  const verdictOf = (e) => e.verdict ?? (e.net_p10_usd > 0 ? 'farm' : e.net_point_usd > 0 ? 'watch' : 'skip');
+  const verdictChip = (e) => el('span', `verdict v-${verdictOf(e)}`, verdictOf(e));
+  const verdictNote = { farm: 'net positive at the model multiple', watch: 'net positive only at the p90 multiple', skip: 'net negative at the model and at p90' };
   const day = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
   // ---------------------------------------------------------------- the header and the cover
@@ -108,7 +113,8 @@
     if (r.ghost !== 'active') head.append(el('span', `ghost ${r.ghost}`, r.ghost));
     head.append(
       el('span', 'cover-row-sub', `TVL ${usd(r.tvl_usd)} \u00d7 ${mult(r.multiple)} \u00b7 farm ${usd(e.capital_usd)} + ${usd(e.gas_total_usd)} gas`),
-      el('span', e.net_point_usd >= 0 ? 'pos' : 'neg', `${signed(e.net_point_usd)} at the model`),
+      verdictChip(e),
+      el('span', e.net_point_usd >= 0 ? 'pos' : 'neg', `${signed(e.net_point_usd)} at the model \u00b7 ${rate(e.net_per_hour_usd)}`),
       el('span', 'sub', `p90 ${signed(e.net_p90_usd)}`),
       el('span', 'sub', `break-even ${mult(e.break_even_multiple)}`),
       el('b', 'cover-row-implied', usd(r.implied_value_usd)),
@@ -123,7 +129,7 @@
     const pick = $('cover-pick');
     const head = el('div', 'pick-head');
     const e = top.farm_economics;
-    head.append(el('span', 'pick-rank', `#${top.rank}`), el('h3', '', top.name), el('span', 'ghost active', `farmable · ${top.farm_note}`));
+    head.append(el('span', 'pick-rank', `#${top.rank}`), el('h3', '', top.name), el('span', `ghost ${verdictOf(e)}`, `${verdictOf(e)} at the model · ${top.farm_note}`));
     const line = el('p', 'pick-line');
     line.append(
       document.createTextNode('TVL '),
@@ -133,6 +139,7 @@
       document.createTextNode(` (range ${usd(top.implied_low_usd)} – ${usd(top.implied_high_usd)}) · `),
       el('b', '', `farm ${usd(e.capital_usd)} + ${usd(e.gas_total_usd)} gas over ${e.hold_days} days`),
       document.createTextNode(`: net ${signed(e.net_point_usd)} at the model, ${signed(e.net_p10_usd)} at p10, ${signed(e.net_p90_usd)} at p90; break-even ${mult(e.break_even_multiple)}.`),
+      document.createTextNode(` Over ${e.hold_days} days that is ${rate(e.net_per_hour_usd)}: verdict ${verdictOf(e)}, ${verdictNote[verdictOf(e)]}.`),
     );
     const steps = el('ol', 'pick-steps');
     for (const s of top.farm_steps) steps.append(el('li', '', s));
@@ -189,7 +196,7 @@
       case 'tvl': return r.tvl_usd;
       case 'multiple': return r.multiple;
       case 'implied': return r.implied_value_usd;
-      case 'farm': return r.farm_economics.net_point_usd;
+      case 'farm': return r.farm_economics.net_per_hour_usd;
       case 'age': return r.age_days ?? -1;
       case 'growth': return r.change_7d ?? -1e9;
       default: return r.rank;
@@ -220,6 +227,7 @@
     const body = $('board-body');
     body.replaceChildren();
     const live = state.tab === 'live';
+    $('th-farm').hidden = live;
     const list = (live ? visibleLive() : visiblePre()).slice().sort((a, b) => state.dir * (valueOf(a, state.sort) > valueOf(b, state.sort) ? 1 : valueOf(a, state.sort) < valueOf(b, state.sort) ? -1 : 0));
     if (!live) {
       $('board-note').textContent = `${list.length} of ${R.rows.length} pre-token protocols shown, ranked by implied value \u00d7 farm weight. Click a row for its model terms and farm plan.`;
@@ -277,7 +285,12 @@
       const econ = r.farm_economics;
       const farm = el('td', 'num farm-cell');
       if (!live) {
-        farm.append(el('span', 'farm-cap', `$${econ.capital_usd} + $${econ.gas_total_usd}`), el('span', econ.net_point_usd >= 0 ? 'pos' : 'neg', signed(econ.net_point_usd)), el('span', 'band', ` \u00b7 p90 ${signed(econ.net_p90_usd)}`));
+        farm.append(
+          verdictChip(econ),
+          el('span', 'farm-cap', `$${econ.capital_usd} + $${econ.gas_total_usd}`),
+          el('span', econ.net_point_usd >= 0 ? 'pos' : 'neg', signed(econ.net_point_usd)),
+          el('span', 'band', ` \u00b7 ${rate(econ.net_per_hour_usd)}`),
+        );
       }
       let implied;
       if (live) {
@@ -362,6 +375,8 @@
         ['hold', `${econ.hold_days} days`],
         ['net at the model multiple', signed(econ.net_point_usd)],
         ['net at p10 / p90', `${signed(econ.net_p10_usd)} / ${signed(econ.net_p90_usd)}`],
+        ['net per hour', `${rate(econ.net_per_hour_usd)} (${signed(econ.net_point_usd)} over ${econ.hold_days} days)`],
+        ['verdict', `${verdictOf(econ)}: ${verdictNote[verdictOf(econ)]}`],
         ['break-even multiple', `${mult(econ.break_even_multiple)} (the live median is ${mult(R.model.observed_median_multiple)})`],
         ['implied before the weight', usd(r.implied_raw_usd)],
       ];

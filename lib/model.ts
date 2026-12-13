@@ -109,6 +109,9 @@ export interface FarmFork {
   fast: string;
 }
 
+/** The one-word call a farmer reads off the row: farm it, watch it, or skip it. */
+export type FarmVerdict = 'farm' | 'watch' | 'skip';
+
 /** What one farm position costs and pays, from the row's own figures. */
 export interface FarmEconomics {
   capital_usd: number;
@@ -121,6 +124,8 @@ export interface FarmEconomics {
   net_point_usd: number;
   net_p10_usd: number;
   net_p90_usd: number;
+  net_per_hour_usd: number;
+  verdict: FarmVerdict;
 }
 
 /** A farm step: what to do, what it costs and how long it takes, as one sentence. */
@@ -600,7 +605,10 @@ export function farmWeightOf(p: SnapshotProtocol, floor: number): { weight: numb
  * The economics of one farm position: the capital, the gas (a setup fee and a weekly fee over the
  * hold), the break-even multiple and the net at the model's multiple and at the live p10 and p90.
  * The reward is assumed pro-rata to the position's share of TVL, so it is capital times multiple:
- * (capital / TVL) x (TVL x multiple). The capital itself is returned; only the gas is a cost.
+ * (capital / TVL) x (TVL x multiple). The capital itself is returned; only the gas is a cost, so
+ * break-even is the gas over the capital. The verdict reads the row: farm when the net at the model
+ * is positive, watch when it is not but the p90 is, skip when neither is, and net per hour spreads
+ * the point net over the hold.
  */
 export function farmEconomics(p: SnapshotProtocol, age: number | null, multiple: number, p10: number, p90: number): FarmEconomics {
   const capital = capitalFor(p.tvl_usd);
@@ -610,6 +618,9 @@ export function farmEconomics(p: SnapshotProtocol, age: number | null, multiple:
   const weeks = Math.ceil(hold / 7);
   const gas = setup + weekly * weeks;
   const net = (m: number) => Math.round(capital * m - gas);
+  const point = net(multiple);
+  const breakEven = Math.round((gas / capital) * 1000) / 1000;
+  const hours = hold * 24;
   return {
     capital_usd: capital,
     gas_setup_usd: setup,
@@ -617,10 +628,12 @@ export function farmEconomics(p: SnapshotProtocol, age: number | null, multiple:
     weeks,
     gas_total_usd: gas,
     hold_days: hold,
-    break_even_multiple: Math.round(((capital + gas) / capital) * 1000) / 1000,
-    net_point_usd: net(multiple),
+    break_even_multiple: breakEven,
+    net_point_usd: point,
     net_p10_usd: net(p10),
     net_p90_usd: net(p90),
+    net_per_hour_usd: Math.round((point / hours) * 10000) / 10000,
+    verdict: point > 0 ? 'farm' : net(p90) > 0 ? 'watch' : 'skip',
   };
 }
 

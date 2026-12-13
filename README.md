@@ -43,8 +43,10 @@ The board ranks by implied value times a farm weight: 1 for an on-chain protocol
 floor, 0.5 below it, and 0.25 for a custodial exchange, a Bitcoin-only protocol or one with no chain
 recorded, where the plan is a deposit rather than a farm. So rank 1 is always a farmable on-chain row,
 never a ghost. Each row also carries its farm economics: the capital (by TVL), the gas (a setup fee
-plus a weekly fee over the hold), the break-even multiple and the net at the model's multiple and at
-the live p10 and p90, with the reward assumed pro-rata to the position's share of TVL.
+plus a weekly fee over the hold), the break-even multiple (the gas over the capital), the net at the
+model's multiple and at the live p10 and p90, the net per hour over the hold, and a one-word verdict
+(farm when the net at the model is positive, watch when only the p90 is, skip otherwise), with the
+reward assumed pro-rata to the position's share of TVL.
 
 The cover of the dashboard shows the model, the calibration bars, the top three board rows with their
 economics, and the top pick's farm plan without a click.
