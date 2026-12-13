@@ -109,6 +109,20 @@ export interface FarmFork {
   fast: string;
 }
 
+/** What one farm position costs and pays, from the row's own figures. */
+export interface FarmEconomics {
+  capital_usd: number;
+  gas_setup_usd: number;
+  gas_weekly_usd: number;
+  weeks: number;
+  gas_total_usd: number;
+  hold_days: number;
+  break_even_multiple: number;
+  net_point_usd: number;
+  net_p10_usd: number;
+  net_p90_usd: number;
+}
+
 /** A farm step: what to do, what it costs and how long it takes, as one sentence. */
 export interface FarmStepData {
   action: string;
@@ -133,6 +147,10 @@ export interface BoardRow {
   implied_high_usd: number;
   multiple: number;
   ghost: GhostStatus;
+  farm_weight: number;
+  farm_note: string;
+  implied_raw_usd: number;
+  farm_economics: FarmEconomics;
   farm_steps: string[];
   farm_fork: FarmFork;
 }
@@ -173,7 +191,7 @@ export interface Radar {
 }
 
 /** The model's version label: the page names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-2 ridge';
+export const MODEL_VERSION = 'radar-3 farm';
 
 /** The ridge penalty: enough to keep the 4-term fit finite, small enough to stay honest. */
 export const LAMBDA = 1;
@@ -539,6 +557,7 @@ function holdFor(age: number | null): number {
 /** The one action a category suggests: the plan's second step, never a name. */
 function actionFor(p: SnapshotProtocol, capital: number, chain: string): string {
   const c = (p.category ?? '').toLowerCase();
+  if (c.includes('cex') || c.includes('exchange')) return `Deposit $${capital} of USDC to your ${p.name} account, place one spot order and keep the withdrawal address ready.`;
   if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return `Supply $${capital} of USDC to ${p.name} on ${chain} and keep the position open.`;
   if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return `Provide $${capital} of liquidity to ${p.name}'s main pool on ${chain} and keep the position open.`;
   if (c.includes('bridge')) return `Bridge $${capital} of USDC to ${chain} through ${p.name} and use the bridged funds in its app.`;
@@ -558,12 +577,65 @@ export function ghostOf(p: SnapshotProtocol, floor: number): GhostStatus {
   return p.tvl_usd >= floor ? 'active' : 'thin';
 }
 
+/** The chains that cannot host a farm: Bitcoin has no general smart contracts. */
+const NO_FARM_CHAIN = new Set(['bitcoin']);
+
+/**
+ * The farm weight: how much of a row's implied value a farmer can actually reach. A custodial
+ * exchange, a Bitcoin-only protocol and a protocol with no chain are 0.25 (the plan there is a
+ * deposit, not a farm); a protocol below the floor is 0.5; every other on-chain protocol is 1.
+ * The board ranks by implied value times this weight, so the first row is always a farmable one.
+ */
+export function farmWeightOf(p: SnapshotProtocol, floor: number): { weight: number; note: string } {
+  const kind = (p.category ?? '').toLowerCase();
+  if (p.chains.length === 0) return { weight: 0.25, note: 'no chain recorded' };
+  if (kind.includes('cex') || kind.includes('exchange')) return { weight: 0.25, note: 'a custodial venue, the plan is a deposit' };
+  const onChain = p.chains.filter((c) => !NO_FARM_CHAIN.has(c.toLowerCase()));
+  if (onChain.length === 0) return { weight: 0.25, note: 'Bitcoin only, no smart contracts' };
+  if (p.tvl_usd < floor) return { weight: 0.5, note: 'thin, below the floor' };
+  return { weight: 1, note: `on-chain on ${onChain[0]}` };
+}
+
+/**
+ * The economics of one farm position: the capital, the gas (a setup fee and a weekly fee over the
+ * hold), the break-even multiple and the net at the model's multiple and at the live p10 and p90.
+ * The reward is assumed pro-rata to the position's share of TVL, so it is capital times multiple:
+ * (capital / TVL) x (TVL x multiple). The capital itself is returned; only the gas is a cost.
+ */
+export function farmEconomics(p: SnapshotProtocol, age: number | null, multiple: number, p10: number, p90: number): FarmEconomics {
+  const capital = capitalFor(p.tvl_usd);
+  const setup = capital >= 150 ? 8 : 4;
+  const weekly = 2;
+  const hold = holdFor(age);
+  const weeks = Math.ceil(hold / 7);
+  const gas = setup + weekly * weeks;
+  const net = (m: number) => Math.round(capital * m - gas);
+  return {
+    capital_usd: capital,
+    gas_setup_usd: setup,
+    gas_weekly_usd: weekly,
+    weeks,
+    gas_total_usd: gas,
+    hold_days: hold,
+    break_even_multiple: Math.round(((capital + gas) / capital) * 1000) / 1000,
+    net_point_usd: net(multiple),
+    net_p10_usd: net(p10),
+    net_p90_usd: net(p90),
+  };
+}
+
 /** The farm fork: the same protocol, two commitments, each with its cost and its hold. */
 export function farmFork(p: SnapshotProtocol, age: number | null): FarmFork {
   const chain = p.chains.length > 0 ? p.chains[0]! : 'its main chain';
   const capital = capitalFor(p.tvl_usd);
   const hold = holdFor(age);
   const kind = (p.category ?? 'protocol').toLowerCase();
+  if (kind.includes('cex') || kind.includes('exchange')) {
+    return {
+      steady: `Steady: $${capital} held on ${p.name}'s exchange account for ${hold + 30} days, one trade a month.`,
+      fast: `Fast: $${capital * 2} traded over two orders a week on ${p.name} for ${Math.max(14, hold - 15)} days, then withdrawn.`,
+    };
+  }
   return {
     steady: `Steady: $${capital} in ${kind.includes('lend') || kind.includes('stable') ? 'a lend of USDC' : 'the main position'} on ${chain} for ${hold + 30} days, one action a week.`,
     fast: `Fast: $${capital * 2} over two actions a week on ${chain} for ${Math.max(14, hold - 15)} days, then withdraw.`,
@@ -636,10 +708,12 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const early = snapshot.protocols.filter((p) => !hasToken(p));
   const live = snapshot.protocols.filter(hasToken);
 
-  const ranked = rankRows(early, (p) => p.tvl_usd * modelMultiple(p, model, asOf));
+  const ranked = rankRows(early, (p) => p.tvl_usd * modelMultiple(p, model, asOf) * farmWeightOf(p, snapshot.floor_usd).weight);
   const board: BoardRow[] = ranked.map(({ p, implied }, i) => {
     const age = ageDays(p.listed_at, asOf);
     const plan = farmPlan(p, age);
+    const m = modelMultiple(p, model, asOf);
+    const weight = farmWeightOf(p, snapshot.floor_usd);
     return {
       rank: i + 1,
       slug: p.slug,
@@ -652,10 +726,14 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       watchlist: watch.has(p.slug),
       token_status: 'pre-token',
       implied_value_usd: implied,
-      implied_low_usd: Math.max(1, Math.round(p.tvl_usd * model.observed_p10_multiple)),
-      implied_high_usd: Math.max(1, Math.round(p.tvl_usd * model.observed_p90_multiple)),
-      multiple: +modelMultiple(p, model, asOf).toFixed(6),
+      implied_raw_usd: Math.max(1, Math.round(p.tvl_usd * m)),
+      implied_low_usd: Math.max(1, Math.round(p.tvl_usd * model.observed_p10_multiple * weight.weight)),
+      implied_high_usd: Math.max(1, Math.round(p.tvl_usd * model.observed_p90_multiple * weight.weight)),
+      multiple: +m.toFixed(6),
       ghost: ghostOf(p, snapshot.floor_usd),
+      farm_weight: weight.weight,
+      farm_note: weight.note,
+      farm_economics: farmEconomics(p, age, m, model.observed_p10_multiple, model.observed_p90_multiple),
       farm_steps: plan.steps,
       farm_fork: plan.fork,
     };
@@ -721,7 +799,9 @@ export function boardIssue(board: BoardRow[], snapshot: Snapshot): string | null
   for (let i = 0; i < board.length; i++) {
     if (board[i]!.rank !== i + 1) return `rank ${board[i]!.rank} sits at position ${i + 1}`;
     if (i > 0 && board[i]!.implied_value_usd > board[i - 1]!.implied_value_usd) return `implied value rises at rank ${i + 1}`;
+    if (!(board[i]!.farm_economics.capital_usd > 0) || !(board[i]!.farm_economics.gas_total_usd > 0)) return `row ${board[i]!.slug} has no farm economics`;
   }
+  if (board[0]!.ghost !== 'active' || board[0]!.farm_weight < 1) return `rank 1 ${board[0]!.slug} is a ghost (${board[0]!.ghost}, weight ${board[0]!.farm_weight})`;
   for (const slug of snapshot.watchlist) if (!seen.has(slug)) return `the watchlist's ${slug} is not on the board`;
   const values = new Set(board.map((r) => r.implied_value_usd));
   if (board.length > 1 && values.size === 1) return 'every implied value is the same';

@@ -34,10 +34,17 @@
         <p class="note">Each term's coefficient with its standard error; the full table and the ablation are below.</p>
       </div>
       <div>
-        <h3>Evidence</h3>
+        <h3>Proof: held out twice, then calibration</h3>
         <ul class="evidence" id="cover-evidence"></ul>
-        <p class="note">Held out twice: one half trains, the other half is scored, then the halves swap.</p>
+        <div class="calib" id="cover-calib"></div>
       </div>
+    </div>
+    <div class="cover-board">
+      <div class="rows-head">
+        <h3>Board rows</h3>
+        <span class="note" id="cover-rows-note"></span>
+      </div>
+      <div id="cover-rows"></div>
     </div>
     <div class="cover-pick" id="cover-pick"></div>
   </section>
@@ -115,6 +122,7 @@
             <th class="num"><button type="button" data-sort="tvl">TVL</button></th>
             <th class="num"><button type="button" data-sort="multiple">Multiple</button></th>
             <th class="num"><button type="button" data-sort="implied">Implied value, low to high</button></th>
+            <th class="num"><button type="button" data-sort="farm">Farm: capital + gas → net</button></th>
             <th class="num"><button type="button" data-sort="age">Age</button></th>
             <th class="num"><button type="button" data-sort="growth">7d</button></th>
           </tr>

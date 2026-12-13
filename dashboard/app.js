@@ -25,6 +25,7 @@
   const pct = (v) => (v === null || !Number.isFinite(v) ? 'n/a' : `${v > 0 ? '+' : ''}${v.toFixed(1)}%`);
   const age = (d) => (d === null ? 'n/a' : d >= 730 ? `${(d / 365).toFixed(1)}y` : `${d}d`);
   const num = (v, places = 3) => (Number.isFinite(v) ? v.toFixed(places) : 'n/a');
+  const signed = (v) => (Number.isFinite(v) ? `${v >= 0 ? '+' : '\u2212'}$${Math.abs(v).toFixed(0)}` : 'n/a');
   const day = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
   // ---------------------------------------------------------------- the header and the cover
@@ -43,8 +44,7 @@
     ' )';
 
   $('cover-claim').textContent =
-    `${c.protocols} protocols in the snapshot, ${c.watchlist} on make.fun's watchlist, ${c.live} with a token that trades. ` +
-    `Each of the ${c.pre_token} left is scored with one fitted multiple of its TVL; the ${c.live} live ones stay in their own view, so the board never mixes a guess with a price.`;
+    `${c.protocols} protocols, ${c.watchlist} on make.fun's watchlist, ${c.live} live: the ${c.pre_token} left are scored with one fitted multiple of their TVL, the live ones stay in their own view.`;
 
   const stats = [
     ['Scored', String(c.pre_token)],
@@ -66,11 +66,13 @@
     $('cover-coefs').append(li);
   }
 
+  const sizeOnly = R.model.variants.find((v) => v.name === 'size');
   const evidence = [
+    ['Held out twice: MAE', R.model.holdout.map((h) => num(h.mae)).join(' / ')],
+    ['Held out twice: med APE', R.model.holdout.map((h) => num(h.median_ape)).join(' / ')],
+    ['5-fold CV MAE', sizeOnly ? `${num(R.model.cv_mae)} (size only ${num(sizeOnly.cv_mae)})` : num(R.model.cv_mae)],
     ['Median live multiple', mult(R.model.observed_median_multiple)],
     ['Live p10 / p90', `${mult(R.model.observed_p10_multiple)} / ${mult(R.model.observed_p90_multiple)}`],
-    ['Multiple at $10M TVL', mult(R.model.multiple_at_10m)],
-    ['Calibration bins', String(R.model.calibration.length)],
   ];
   for (const [label, value] of evidence) {
     const li = el('li');
@@ -78,29 +80,63 @@
     $('cover-evidence').append(li);
   }
 
+  // Calibration on the cover: one bin per group, predicted against observed, as bars.
+  const bins = R.model.calibration;
+  const binMax = Math.max(...bins.flatMap((b) => [b.predicted, b.observed]));
+  for (const b of bins) {
+    const cell = el('div', 'calib-bin');
+    cell.title = `predicted ${mult(b.predicted)}, observed ${mult(b.observed)}, ${b.n} protocols`;
+    const bars = el('div', 'calib-bars');
+    const p = el('i', 'p');
+    p.style.height = `${Math.max(3, (b.predicted / binMax) * 20).toFixed(0)}px`;
+    const o = el('i', 'o');
+    o.style.height = `${Math.max(3, (b.observed / binMax) * 20).toFixed(0)}px`;
+    bars.append(p, o);
+    cell.append(bars, el('span', '', `${mult(b.predicted)} \u2192 ${mult(b.observed)}`));
+    $('cover-calib').append(cell);
+  }
+
+  // Board rows on the cover: the top four, each with its farm economics, no click needed.
+  $('cover-rows-note').textContent = `Top 3 of ${R.rows.length}, ranked by implied value \u00d7 farm weight. Click one for its full plan.`;
+  for (const r of R.rows.slice(0, 3)) {
+    const e = r.farm_economics;
+    const row = el('button', 'cover-row');
+    row.type = 'button';
+    row.addEventListener('click', () => open(r.slug));
+    const head = el('div', 'cover-row-head');
+    head.append(el('span', 'rank', `#${r.rank}`), el('b', '', r.name), el('span', 'sub', [r.category, ...r.chains.slice(0, 2)].filter(Boolean).join(' \u00b7 ')));
+    if (r.ghost !== 'active') head.append(el('span', `ghost ${r.ghost}`, r.ghost));
+    head.append(
+      el('span', 'cover-row-sub', `TVL ${usd(r.tvl_usd)} \u00d7 ${mult(r.multiple)} \u00b7 farm ${usd(e.capital_usd)} + ${usd(e.gas_total_usd)} gas`),
+      el('span', e.net_point_usd >= 0 ? 'pos' : 'neg', `${signed(e.net_point_usd)} at the model`),
+      el('span', 'sub', `p90 ${signed(e.net_p90_usd)}`),
+      el('span', 'sub', `break-even ${mult(e.break_even_multiple)}`),
+      el('b', 'cover-row-implied', usd(r.implied_value_usd)),
+    );
+    row.append(head);
+    $('cover-rows').append(row);
+  }
+
   // The cover's farm plan: the top row's own plan, the fork and every step, no click needed.
   const top = R.rows[0];
   if (top) {
     const pick = $('cover-pick');
     const head = el('div', 'pick-head');
-    head.append(el('span', 'pick-rank', `#${top.rank}`), el('h3', '', top.name), el('span', `ghost ${top.ghost}`, top.ghost === 'active' ? 'ghost: active' : `ghost: ${top.ghost}`));
+    const e = top.farm_economics;
+    head.append(el('span', 'pick-rank', `#${top.rank}`), el('h3', '', top.name), el('span', 'ghost active', `farmable · ${top.farm_note}`));
     const line = el('p', 'pick-line');
     line.append(
       document.createTextNode('TVL '),
       el('b', '', usd(top.tvl_usd)),
       document.createTextNode(' → implied '),
       el('b', '', usd(top.implied_value_usd)),
-      document.createTextNode(` (${usd(top.implied_low_usd)} – ${usd(top.implied_high_usd)} at the live p10–p90 multiple)`),
+      document.createTextNode(` (range ${usd(top.implied_low_usd)} – ${usd(top.implied_high_usd)}) · `),
+      el('b', '', `farm ${usd(e.capital_usd)} + ${usd(e.gas_total_usd)} gas over ${e.hold_days} days`),
+      document.createTextNode(`: net ${signed(e.net_point_usd)} at the model, ${signed(e.net_p10_usd)} at p10, ${signed(e.net_p90_usd)} at p90; break-even ${mult(e.break_even_multiple)}.`),
     );
-    const fork = el('div', 'pick-fork');
-    for (const [k, v] of [['steady fork', top.farm_fork.steady], ['fast fork', top.farm_fork.fast]]) {
-      const d = el('div');
-      d.append(el('b', '', k), document.createTextNode(v));
-      fork.append(d);
-    }
     const steps = el('ol', 'pick-steps');
     for (const s of top.farm_steps) steps.append(el('li', '', s));
-    pick.append(head, line, fork, steps);
+    pick.append(head, line, steps);
   }
 
   // ---------------------------------------------------------------- the model panel
@@ -153,6 +189,7 @@
       case 'tvl': return r.tvl_usd;
       case 'multiple': return r.multiple;
       case 'implied': return r.implied_value_usd;
+      case 'farm': return r.farm_economics.net_point_usd;
       case 'age': return r.age_days ?? -1;
       case 'growth': return r.change_7d ?? -1e9;
       default: return r.rank;
@@ -185,7 +222,7 @@
     const live = state.tab === 'live';
     const list = (live ? visibleLive() : visiblePre()).slice().sort((a, b) => state.dir * (valueOf(a, state.sort) > valueOf(b, state.sort) ? 1 : valueOf(a, state.sort) < valueOf(b, state.sort) ? -1 : 0));
     if (!live) {
-      $('board-note').textContent = `${list.length} of ${R.rows.length} pre-token protocols shown, ranked by implied value. Click a row for its model terms and farm plan.`;
+      $('board-note').textContent = `${list.length} of ${R.rows.length} pre-token protocols shown, ranked by implied value \u00d7 farm weight. Click a row for its model terms and farm plan.`;
     } else {
       $('board-note').textContent = `${list.length} of ${R.live.length} trading protocols shown, with the market's own multiple (market cap over TVL). These are not on the board.`;
     }
@@ -194,7 +231,7 @@
     if (list.length === 0) {
       const tr = el('tr');
       const td = el('td');
-      td.colSpan = 7;
+      td.colSpan = 8;
       const empty = el('div', 'empty');
       empty.append(el('h3', '', 'Nothing matches these filters'), el('p', '', `No ${live ? 'live' : 'pre-token'} protocol matches "${state.q || 'the chosen category'}".`));
       const reset = el('button', 'button primary', 'Clear filters');
@@ -237,6 +274,11 @@
 
       const tvl = el('td', 'num', usd(r.tvl_usd));
       const m = el('td', 'num', mult(r.multiple));
+      const econ = r.farm_economics;
+      const farm = el('td', 'num farm-cell');
+      if (!live) {
+        farm.append(el('span', 'farm-cap', `$${econ.capital_usd} + $${econ.gas_total_usd}`), el('span', econ.net_point_usd >= 0 ? 'pos' : 'neg', signed(econ.net_point_usd)), el('span', 'band', ` \u00b7 p90 ${signed(econ.net_p90_usd)}`));
+      }
       let implied;
       if (live) {
         implied = el('td', 'num', usd(r.mcap_usd));
@@ -254,7 +296,7 @@
       const ageCell = el('td', 'num', live ? '' : age(r.age_days));
       const growth = el('td', `num ${r.change_7d === null ? '' : r.change_7d >= 0 ? 'pos' : 'neg'}`, pct(r.change_7d));
 
-      tr.append(rank, name, tvl, m, implied, ageCell, growth);
+      tr.append(rank, name, tvl, m, implied, farm, ageCell, growth);
       body.append(tr);
     }
   }
@@ -276,7 +318,8 @@
       ['7d change', pct(row.change_7d)],
     ];
     if (r) {
-      facts.push(['Implied value', usd(r.implied_value_usd)], ['Range (p10–p90)', `${usd(r.implied_low_usd)} – ${usd(r.implied_high_usd)}`], ['Multiple', mult(r.multiple)], ['Age', age(r.age_days)], ['Board rank', `#${r.rank}`], ['Ghost check', r.ghost], ['Watchlist', r.watchlist ? 'yes' : 'no']);
+      facts.push(['Implied value', usd(r.implied_value_usd)], ['Range (p10–p90)', `${usd(r.implied_low_usd)} – ${usd(r.implied_high_usd)}`], ['Multiple', mult(r.multiple)], ['Age', age(r.age_days)], ['Board rank', `#${r.rank}`], ['Farm weight', `${r.farm_weight}× (${r.farm_note})`], ['Watchlist', r.watchlist ? 'yes' : 'no']);
+      if (r.ghost !== 'active') facts.push(['Ghost check', r.ghost]);
     } else {
       facts.push(['Market cap', usd(l.mcap_usd)], ['Market multiple', mult(l.multiple)], ['On the board', 'no, its token trades']);
     }
@@ -308,6 +351,27 @@
       }
       eq.append(grid);
       body.append(eq);
+
+      const econ = r.farm_economics;
+      const ec = el('section', 'detail-section');
+      ec.append(el('h3', '', 'Farm economics'));
+      const eg = el('div', 'equation');
+      const econLines = [
+        ['capital', usd(econ.capital_usd)],
+        ['gas', `$${econ.gas_setup_usd} setup + $${econ.gas_weekly_usd} \u00d7 ${econ.weeks} weeks = $${econ.gas_total_usd}`],
+        ['hold', `${econ.hold_days} days`],
+        ['net at the model multiple', signed(econ.net_point_usd)],
+        ['net at p10 / p90', `${signed(econ.net_p10_usd)} / ${signed(econ.net_p90_usd)}`],
+        ['break-even multiple', `${mult(econ.break_even_multiple)} (the live median is ${mult(R.model.observed_median_multiple)})`],
+        ['implied before the weight', usd(r.implied_raw_usd)],
+      ];
+      for (const [k, v] of econLines) {
+        const d = el('div');
+        d.append(el('span', '', k), el('b', '', v));
+        eg.append(d);
+      }
+      ec.append(eg, el('p', 'note', 'The reward is assumed pro-rata to the position\u2019s share of TVL, so it is capital times the multiple; the capital is returned and only the gas is a cost.'));
+      body.append(ec);
 
       const plan = el('section', 'detail-section');
       plan.append(el('h3', '', 'Farm fork'));
