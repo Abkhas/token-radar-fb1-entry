@@ -49,10 +49,54 @@
     <div class="cover-pick" id="cover-pick"></div>
   </section>
 
+  <!-- The Farm Desk: one position, day by day, with the sliders and the export. -->
+  <section class="panel desk" id="desk" aria-labelledby="desk-h">
+    <div class="desk-head">
+      <div>
+        <h2 id="desk-h">The Farm Desk</h2>
+        <p class="note">One position at a time: pick a protocol, move the day, multiple and capital sliders, and the plan is recomputed day by day. Export the whole series as CSV or JSON.</p>
+      </div>
+      <div class="desk-pick">
+        <div class="field">
+          <label for="desk-row">Protocol</label>
+          <select id="desk-row"></select>
+        </div>
+        <span id="desk-chip"></span>
+      </div>
+    </div>
+    <div class="desk-grid">
+      <div class="desk-controls">
+        <div class="slider">
+          <label for="desk-day">Day <b id="desk-day-v"></b></label>
+          <input id="desk-day" type="range" min="1" max="30" step="1" value="30">
+        </div>
+        <div class="slider">
+          <label for="desk-multiple">Multiple <b id="desk-multiple-v"></b></label>
+          <input id="desk-multiple" type="range" min="0.01" max="1" step="0.01" value="0.2">
+        </div>
+        <div class="slider">
+          <label for="desk-capital">Capital <b id="desk-capital-v"></b></label>
+          <input id="desk-capital" type="range" min="50" max="1000" step="50" value="250">
+        </div>
+        <div class="desk-actions">
+          <button id="desk-export-csv" class="button primary" type="button">Export CSV</button>
+          <button id="desk-export-json" class="button" type="button">Export JSON</button>
+        </div>
+      </div>
+      <div class="desk-read">
+        <div class="desk-stats" id="desk-stats"></div>
+        <div class="desk-days" id="desk-days"></div>
+        <div class="desk-days-cap"><span>day 1</span><span id="desk-days-cap"></span></div>
+        <p class="note" id="desk-note"></p>
+      </div>
+    </div>
+  </section>
+
   <section class="panel model" id="model" aria-labelledby="model-h">
     <div class="model-head">
       <h2 id="model-h">The value model</h2>
       <p class="note">Ridge regression of log(multiple) on the snapshot's live-token protocols. The multiple is market cap over TVL; implied value is TVL times the fitted multiple.</p>
+      <p class="proof-line" id="proof"></p>
     </div>
     <div class="model-grid">
       <div>

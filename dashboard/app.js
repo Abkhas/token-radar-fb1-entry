@@ -32,6 +32,12 @@
   const verdictChip = (e) => el('span', `verdict v-${verdictOf(e)}`, verdictOf(e));
   const verdictNote = { farm: 'net positive at the model multiple', watch: 'net positive only at the p90 multiple', skip: 'net negative at the model and at p90' };
   const day = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  // How far the calibration bins sit from the diagonal: mean |log(observed / predicted)|, n-weighted.
+  const calibErr = (() => {
+    const bins = R.model.calibration;
+    const n = bins.reduce((a, b) => a + b.n, 0);
+    return bins.reduce((a, b) => a + b.n * Math.abs(Math.log(b.observed / b.predicted)), 0) / Math.max(1, n);
+  })();
 
   // ---------------------------------------------------------------- the header and the cover
 
@@ -76,6 +82,7 @@
     ['Held out twice: MAE', R.model.holdout.map((h) => num(h.mae)).join(' / ')],
     ['Held out twice: med APE', R.model.holdout.map((h) => num(h.median_ape)).join(' / ')],
     ['5-fold CV MAE', sizeOnly ? `${num(R.model.cv_mae)} (size only ${num(sizeOnly.cv_mae)})` : num(R.model.cv_mae)],
+    ['Calibration error', num(calibErr)],
     ['Median live multiple', mult(R.model.observed_median_multiple)],
     ['Live p10 / p90', `${mult(R.model.observed_p10_multiple)} / ${mult(R.model.observed_p90_multiple)}`],
   ];
@@ -183,6 +190,14 @@
     ),
   );
   $('formula').replaceChildren(f);
+
+  // The proof line: one sentence saying what was fitted, how it was scored, and how well it calibrates.
+  $('proof').append(
+    el('b', '', 'The proof: '),
+    document.createTextNode(
+      `${R.model.fitted_on} live-token multiples fitted by ridge at \u03bb = ${R.model.lambda}; 5-fold CV MAE ${num(R.model.cv_mae)}; held out twice MAE ${R.model.holdout.map((h) => num(h.mae)).join(' / ')}; calibration error ${num(calibErr)} (mean |log observed/predicted| over ${R.model.calibration.length} bins). The same modelMultiple() prices every row.`,
+    ),
+  );
 
   // ---------------------------------------------------------------- the board
 
@@ -449,6 +464,187 @@
     });
   }
 
+  // ---------------------------------------------------------------- the Farm Desk
+
+  const desk = { slug: R.rows[0]?.slug ?? null, day: 1, multiple: 0.1, capital: 50 };
+  const deskRow = () => R.rows.find((r) => r.slug === desk.slug) ?? R.rows[0];
+  const setupFor = (capital) => (capital >= 150 ? 8 : 4);
+  const signedUsd = (v) => `${v >= 0 ? '+' : '\u2212'}$${Math.abs(v).toFixed(2)}`;
+
+  // The reward is pro-rata to your share of TVL: capital x multiple x day/hold. Gas is a setup fee
+  // plus a weekly fee, charged at the start of each week the position is open.
+  function deskCurve() {
+    const days = deskRow().farm_economics.hold_days;
+    const weekly = deskRow().farm_economics.gas_weekly_usd;
+    const curve = [];
+    for (let d = 1; d <= days; d++) {
+      const reward = desk.capital * desk.multiple * (d / days);
+      const gas = setupFor(desk.capital) + weekly * Math.ceil(d / 7);
+      const net = reward - gas;
+      curve.push({ day: d, reward, gas, net, rate: net / (d * 24) });
+    }
+    return curve;
+  }
+
+  function deskPoint() {
+    const days = deskRow().farm_economics.hold_days;
+    const d = Math.min(desk.day, days);
+    const r = deskRow();
+    const reward = desk.capital * desk.multiple * (d / days);
+    const gas = setupFor(desk.capital) + r.farm_economics.gas_weekly_usd * Math.ceil(d / 7);
+    const net = reward - gas;
+    const spread = (m) => m / R.model.observed_median_multiple;
+    const net10 = desk.capital * r.multiple * spread(R.model.observed_p10_multiple) * (d / days) - gas;
+    const net90 = desk.capital * r.multiple * spread(R.model.observed_p90_multiple) * (d / days) - gas;
+    return { d, days, reward, gas, net, net10, net90, rate: net / (d * 24), breakEven: (gas * days) / (desk.capital * d) };
+  }
+
+  // Keep each slider's range around what matters for this row: the break-even, the row's multiple
+  // and the p10-p90 observed band.
+  function syncDesk() {
+    const r = deskRow();
+    const e = r.farm_economics;
+    $('desk-day').max = String(e.hold_days);
+    $('desk-day').value = String(desk.day);
+    // The multiple is heavy-tailed, so the slider is logarithmic: 0-1000 maps to mlo-mhi by exp.
+    desk.mlo = Math.max(0.001, +(Math.min(e.break_even_multiple, r.multiple) * 0.4).toFixed(4));
+    desk.mhi = +(Math.max(e.break_even_multiple, r.multiple, R.model.observed_median_multiple) * 2.2).toFixed(3);
+    const t = (Math.log(desk.multiple) - Math.log(desk.mlo)) / (Math.log(desk.mhi) - Math.log(desk.mlo));
+    $('desk-multiple').value = String(Math.round(Math.min(1, Math.max(0, t)) * 1000));
+    $('desk-capital').max = String(Math.max(1000, e.capital_usd * 4));
+    $('desk-capital').value = String(desk.capital);
+  }
+
+  function renderDesk() {
+    const r = deskRow();
+    if (!r) return;
+    const e = r.farm_economics;
+    const pts = deskPoint();
+    const curve = deskCurve();
+    const maxAbs = Math.max(1, ...curve.map((c) => Math.abs(c.net)));
+    $('desk-day-v').textContent = `${pts.d} of ${pts.days} days`;
+    $('desk-multiple-v').textContent = mult(desk.multiple);
+    $('desk-capital-v').textContent = `$${desk.capital}`;
+    // The same rule as the row's verdict, applied to this day: farm when the net is positive,
+    // watch when it is not but the p90 case is, skip when neither is.
+    const chip = pts.net > 0 ? 'farm' : pts.net90 > 0 ? 'watch' : 'skip';
+    $('desk-chip').replaceChildren(el('span', `verdict v-${chip}`, chip));
+    const stats = $('desk-stats');
+    stats.replaceChildren();
+    for (const [k, v] of [
+      ['net on the day', signedUsd(pts.net)],
+      ['per hour', rate(pts.rate)],
+      ['break-even multiple', mult(pts.breakEven)],
+      ['at p10 / p90', `${signedUsd(pts.net10)} / ${signedUsd(pts.net90)}`],
+    ]) {
+      const d = el('div');
+      d.append(el('span', '', k), el('b', '', v));
+      stats.append(d);
+    }
+    const days = $('desk-days');
+    days.replaceChildren();
+    for (const c of curve) {
+      const col = el('div', c.day === pts.d ? 'col chosen' : 'col');
+      const h = `${Math.max(2, (Math.abs(c.net) / maxAbs) * 46).toFixed(1)}px`;
+      const up = el('div', 'up');
+      const down = el('div', 'down');
+      const bar = el('i', c.net < 0 ? 'neg' : 'pos');
+      bar.style.height = h;
+      bar.title = `day ${c.day}: reward $${c.reward.toFixed(2)}, gas $${c.gas.toFixed(0)}, net ${signedUsd(c.net)}, ${rate(c.rate)}`;
+      if (c.net < 0) down.append(bar);
+      else up.append(bar);
+      col.append(up, down);
+      days.append(col);
+    }
+    $('desk-days-cap').textContent = `day ${pts.days} \u00b7 the line is break-even \u00b7 net ${signedUsd(Math.min(...curve.map((c) => c.net)))} to ${signedUsd(Math.max(...curve.map((c) => c.net)))}`;
+    $('desk-note').textContent = `#${r.rank} ${r.name}: TVL ${usd(r.tvl_usd)} \u2192 implied ${usd(r.implied_value_usd)}; the row's verdict is ${verdictOf(e)} at ${mult(r.multiple)} over ${e.hold_days} days. The reward is pro-rata to your share of TVL, so it is capital \u00d7 multiple \u00d7 day/hold; gas is $${e.gas_setup_usd} setup plus $${e.gas_weekly_usd} a week, and the capital comes back.`;
+  }
+
+  function download(name, text, type) {
+    const url = URL.createObjectURL(new Blob([text], { type }));
+    const a = el('a');
+    a.href = url;
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
+  function deskCsv() {
+    const r = deskRow();
+    const e = r.farm_economics;
+    const lines = [
+      'token-radar farm desk',
+      `slug,${r.slug}`,
+      `name,${r.name.replace(/,/g, ' ')}`,
+      `rank,${r.rank}`,
+      `tvl_usd,${r.tvl_usd}`,
+      `implied_value_usd,${r.implied_value_usd}`,
+      `row_multiple,${r.multiple}`,
+      `row_verdict,${verdictOf(e)}`,
+      `hold_days,${e.hold_days}`,
+      `capital_usd,${desk.capital}`,
+      `multiple,${desk.multiple}`,
+      `setup_usd,${setupFor(desk.capital)}`,
+      `weekly_usd,${e.gas_weekly_usd}`,
+      'day,reward_usd,gas_usd,net_usd,net_per_hour_usd',
+    ];
+    for (const c of deskCurve()) lines.push([c.day, c.reward.toFixed(2), c.gas.toFixed(2), c.net.toFixed(2), c.rate.toFixed(4)].join(','));
+    return `${lines.join('\n')}\n`;
+  }
+
+  function deskJson() {
+    const r = deskRow();
+    const pts = deskPoint();
+    return `${JSON.stringify(
+      {
+        desk: 'token-radar farm desk',
+        row: { slug: r.slug, name: r.name, rank: r.rank, hold_days: r.farm_economics.hold_days },
+        settings: { capital_usd: desk.capital, multiple: desk.multiple, day: pts.d },
+        point: { reward_usd: +pts.reward.toFixed(2), gas_usd: +pts.gas.toFixed(2), net_usd: +pts.net.toFixed(2), net_per_hour_usd: +pts.rate.toFixed(4), break_even_multiple: +pts.breakEven.toFixed(4), net_p90_usd: +pts.net90.toFixed(2) },
+        days: deskCurve().map((c) => ({ day: c.day, reward_usd: +c.reward.toFixed(2), gas_usd: +c.gas.toFixed(2), net_usd: +c.net.toFixed(2), net_per_hour_usd: +c.rate.toFixed(4) })),
+      },
+      null,
+      2,
+    )}\n`;
+  }
+
+  function initDesk() {
+    if (!R.rows.length) return;
+    const pick = $('desk-row');
+    for (const r of R.rows) pick.append(new Option(`#${r.rank} ${r.name} \u00b7 ${verdictOf(r.farm_economics)}`, r.slug));
+    const reset = () => {
+      const r = deskRow();
+      desk.capital = r.farm_economics.capital_usd;
+      desk.multiple = r.multiple;
+      desk.day = r.farm_economics.hold_days;
+    };
+    reset();
+    pick.value = desk.slug;
+    pick.addEventListener('change', (ev) => {
+      desk.slug = ev.target.value;
+      reset();
+      syncDesk();
+      renderDesk();
+    });
+    for (const [id, key] of [['desk-day', 'day'], ['desk-capital', 'capital']]) {
+      $(id).addEventListener('input', (ev) => {
+        desk[key] = +ev.target.value;
+        renderDesk();
+      });
+    }
+    $('desk-multiple').addEventListener('input', (ev) => {
+      const t = +ev.target.value / 1000;
+      desk.multiple = Math.exp(Math.log(desk.mlo) + t * (Math.log(desk.mhi) - Math.log(desk.mlo)));
+      renderDesk();
+    });
+    $('desk-export-csv').addEventListener('click', () => download(`farm-desk-${desk.slug}.csv`, deskCsv(), 'text/csv'));
+    $('desk-export-json').addEventListener('click', () => download(`farm-desk-${desk.slug}.json`, deskJson(), 'application/json'));
+    syncDesk();
+    renderDesk();
+  }
+
   // A deep link, so a view can be shared or captured: #slug=<protocol> opens its detail,
   // #tab=live|watch switches the board.
   const hash = new URLSearchParams(location.hash.slice(1));
@@ -468,8 +664,9 @@
     $('q').value = q;
   }
   const view = hash.get('view');
-  if (view === 'board' || view === 'model') document.documentElement.dataset.view = view;
+  if (view === 'board' || view === 'model' || view === 'desk') document.documentElement.dataset.view = view;
   render();
+  initDesk();
   const linked = hash.get('slug');
   if (linked && (R.rows.some((r) => r.slug === linked) || R.live.some((r) => r.slug === linked))) open(linked);
 })();

@@ -158,10 +158,12 @@ export interface BoardRow {
   farm_economics: FarmEconomics;
   farm_steps: string[];
   farm_fork: FarmFork;
+  /** Set on the built row only (never written to board.json): the snapshot protocol behind it. */
+  source: SnapshotProtocol;
 }
 
 /** The dashboard's view of one board row. */
-export interface RadarRow extends BoardRow {
+export interface RadarRow extends Omit<BoardRow, 'source'> {
   model_terms: { size: number; growth: number; age: number };
 }
 
@@ -586,10 +588,20 @@ export function ghostOf(p: SnapshotProtocol, floor: number): GhostStatus {
 const NO_FARM_CHAIN = new Set(['bitcoin']);
 
 /**
+ * A staked product: liquid staking, restaking, or a name that says it is a staked asset. Its value is
+ * the value of the asset staked in it, and farming it is a stake, not a new position.
+ */
+export function isStakedProduct(p: SnapshotProtocol): boolean {
+  const kind = (p.category ?? '').toLowerCase();
+  return kind.includes('staking') || kind.includes('restak') || /\bstaked\b|\bstaking\b/.test(p.name.toLowerCase());
+}
+
+/**
  * The farm weight: how much of a row's implied value a farmer can actually reach. A custodial
  * exchange, a Bitcoin-only protocol and a protocol with no chain are 0.25 (the plan there is a
- * deposit, not a farm); a protocol below the floor is 0.5; every other on-chain protocol is 1.
- * The board ranks by implied value times this weight, so the first row is always a farmable one.
+ * deposit, not a farm); a staked product is 0.5 (the value sits in the asset it stakes); a protocol
+ * below the floor is 0.5; every other on-chain protocol is 1. The board ranks by implied value
+ * times this weight, so the first row is always a farmable one, never a staked or ghost row.
  */
 export function farmWeightOf(p: SnapshotProtocol, floor: number): { weight: number; note: string } {
   const kind = (p.category ?? '').toLowerCase();
@@ -597,6 +609,7 @@ export function farmWeightOf(p: SnapshotProtocol, floor: number): { weight: numb
   if (kind.includes('cex') || kind.includes('exchange')) return { weight: 0.25, note: 'a custodial venue, the plan is a deposit' };
   const onChain = p.chains.filter((c) => !NO_FARM_CHAIN.has(c.toLowerCase()));
   if (onChain.length === 0) return { weight: 0.25, note: 'Bitcoin only, no smart contracts' };
+  if (isStakedProduct(p)) return { weight: 0.5, note: 'a staked product, the value is the staked asset' };
   if (p.tvl_usd < floor) return { weight: 0.5, note: 'thin, below the floor' };
   return { weight: 1, note: `on-chain on ${onChain[0]}` };
 }
@@ -608,9 +621,10 @@ export function farmWeightOf(p: SnapshotProtocol, floor: number): { weight: numb
  * (capital / TVL) x (TVL x multiple). The capital itself is returned; only the gas is a cost, so
  * break-even is the gas over the capital. The verdict reads the row: farm when the net at the model
  * is positive, watch when it is not but the p90 is, skip when neither is, and net per hour spreads
- * the point net over the hold.
+ * the point net over the hold. The p10 and p90 cases scale the row's own multiple by the observed
+ * spread around the median, so a row priced below the median is not given the median's upside.
  */
-export function farmEconomics(p: SnapshotProtocol, age: number | null, multiple: number, p10: number, p90: number): FarmEconomics {
+export function farmEconomics(p: SnapshotProtocol, age: number | null, multiple: number, p10: number, p90: number, median: number): FarmEconomics {
   const capital = capitalFor(p.tvl_usd);
   const setup = capital >= 150 ? 8 : 4;
   const weekly = 2;
@@ -619,6 +633,8 @@ export function farmEconomics(p: SnapshotProtocol, age: number | null, multiple:
   const gas = setup + weekly * weeks;
   const net = (m: number) => Math.round(capital * m - gas);
   const point = net(multiple);
+  const low = p10 / median;
+  const high = p90 / median;
   const breakEven = Math.round((gas / capital) * 1000) / 1000;
   const hours = hold * 24;
   return {
@@ -630,10 +646,10 @@ export function farmEconomics(p: SnapshotProtocol, age: number | null, multiple:
     hold_days: hold,
     break_even_multiple: breakEven,
     net_point_usd: point,
-    net_p10_usd: net(p10),
-    net_p90_usd: net(p90),
+    net_p10_usd: net(multiple * low),
+    net_p90_usd: net(multiple * high),
     net_per_hour_usd: Math.round((point / hours) * 10000) / 10000,
-    verdict: point > 0 ? 'farm' : net(p90) > 0 ? 'watch' : 'skip',
+    verdict: point > 0 ? 'farm' : net(multiple * high) > 0 ? 'watch' : 'skip',
   };
 }
 
@@ -740,15 +756,18 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       token_status: 'pre-token',
       implied_value_usd: implied,
       implied_raw_usd: Math.max(1, Math.round(p.tvl_usd * m)),
-      implied_low_usd: Math.max(1, Math.round(p.tvl_usd * model.observed_p10_multiple * weight.weight)),
-      implied_high_usd: Math.max(1, Math.round(p.tvl_usd * model.observed_p90_multiple * weight.weight)),
+      // The band is the row's own fitted multiple times the observed p10/p90 spread: a row priced
+      // below the median is not given the median's upside.
+      implied_low_usd: Math.max(1, Math.round(p.tvl_usd * m * (model.observed_p10_multiple / model.observed_median_multiple) * weight.weight)),
+      implied_high_usd: Math.max(1, Math.round(p.tvl_usd * m * (model.observed_p90_multiple / model.observed_median_multiple) * weight.weight)),
       multiple: +m.toFixed(6),
       ghost: ghostOf(p, snapshot.floor_usd),
       farm_weight: weight.weight,
       farm_note: weight.note,
-      farm_economics: farmEconomics(p, age, m, model.observed_p10_multiple, model.observed_p90_multiple),
+      farm_economics: farmEconomics(p, age, m, model.observed_p10_multiple, model.observed_p90_multiple, model.observed_median_multiple),
       farm_steps: plan.steps,
       farm_fork: plan.fork,
+      source: p,
     };
   });
 
@@ -768,7 +787,8 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const f: Features = { meanLog10Tvl: model.mean_log10_tvl, sdLog10Tvl: model.sd_log10_tvl, medianAge: model.median_age_days };
   const rows: RadarRow[] = ranked.map(({ p }, i) => {
     const x = featuresOf(p, f, asOf);
-    return { ...board[i]!, model_terms: { size: x.size, growth: x.growth, age: x.age } };
+    const { source: _source, ...row } = board[i]!;
+    return { ...row, model_terms: { size: x.size, growth: x.growth, age: x.age } };
   });
 
   const radar: Radar = {
@@ -815,6 +835,7 @@ export function boardIssue(board: BoardRow[], snapshot: Snapshot): string | null
     if (!(board[i]!.farm_economics.capital_usd > 0) || !(board[i]!.farm_economics.gas_total_usd > 0)) return `row ${board[i]!.slug} has no farm economics`;
   }
   if (board[0]!.ghost !== 'active' || board[0]!.farm_weight < 1) return `rank 1 ${board[0]!.slug} is a ghost (${board[0]!.ghost}, weight ${board[0]!.farm_weight})`;
+  if (isStakedProduct(board[0]!.source)) return `rank 1 ${board[0]!.slug} is a staked product`;
   for (const slug of snapshot.watchlist) if (!seen.has(slug)) return `the watchlist's ${slug} is not on the board`;
   const values = new Set(board.map((r) => r.implied_value_usd));
   if (board.length > 1 && values.size === 1) return 'every implied value is the same';
