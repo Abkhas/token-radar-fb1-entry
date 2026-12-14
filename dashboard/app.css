@@ -209,6 +209,14 @@ html[data-view="desk"] .top, html[data-view="desk"] .cover, html[data-view="desk
 .cover-row-implied { margin-left: auto; font-family: var(--font-num); font-size: 13px; font-weight: 500; }
 .cover-row-head > .cover-row-sub { font-family: var(--font-num); font-size: 12px; color: var(--muted); }
 .cover-row-head { flex-wrap: wrap; }
+.cover-days { display: flex; gap: 2px; height: 28px; align-items: stretch; }
+.cover-days .col { flex: 1; min-width: 1px; display: grid; grid-template-rows: 13px 13px; }
+.cover-days .up { display: flex; align-items: flex-end; }
+.cover-days .down { display: flex; align-items: flex-start; border-top: 1px dashed var(--border); }
+.cover-days .col i { width: 100%; display: block; border-radius: 1px; }
+.cover-days .col i.pos { background: var(--accent); }
+.cover-days .col i.neg { background: var(--negative); }
+.cover-days-cap { display: flex; justify-content: space-between; gap: var(--step-3); color: var(--muted); font-family: var(--font-num); font-size: 10.5px; }
 .pos { color: var(--accent); }
 .neg { color: var(--warn); }
 .farm-cell { white-space: nowrap; font-size: 12px; }

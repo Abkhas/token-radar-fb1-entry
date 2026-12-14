@@ -46,11 +46,12 @@ around the row's own multiple: the live set's p10 and p90 spread about its media
 below the median is not given the median's upside. The point estimate is never the only number.
 
 The board ranks by implied value times a farm weight: 1 for an on-chain protocol at or above the
-floor, 0.5 below it, for a staked product (liquid staking, restaking: the value is the asset it
-stakes) or for a bridge (the value is the asset it moves, and the house's watchlist rule leaves
-Bridge out), and 0.25 for a custodial exchange, a Bitcoin-only protocol or one with no chain
-recorded, where the plan is a deposit rather than a farm. The board's own gate refuses a rank 1
-that is a staked product, a bridge or a ghost, so rank 1 is always a farmable on-chain row. Each
+floor, 0.5 below it, and 0.25 for a custodial exchange, a Bitcoin-only protocol, one with no chain
+recorded, a staked product (liquid staking, restaking: the value is the asset it stakes) or a
+bridge (the value is the asset it moves, and the house's watchlist rule leaves Bridge out), where
+the plan is a deposit, a stake or a bridge rather than a farm of its own. The board's own gate
+refuses a top 3 row that is not a full farm row: no staked product, bridge or ghost in the first
+three, so the top of the board is always farmable on-chain rows. Each
 row also carries its
 farm economics: the capital (by TVL), the gas (a setup fee plus a weekly fee over the hold), the
 break-even multiple (the gas over the capital), the net at the model's multiple and at the live p10
@@ -59,6 +60,7 @@ net at the model is positive, watch when only the p90 is, skip otherwise), with 
 pro-rata to the position's share of TVL.
 
 The cover of the dashboard shows the model, the calibration bars, the top three board rows with their
-economics, and the top pick's farm plan without a click.
+economics and their net day by day over each row's hold, and the top pick's farm plan without a
+click. No rival product's name or handle is printed on the page: it is this radar's own work.
 
 Implied values are this entry's own claim, never make.fun's.

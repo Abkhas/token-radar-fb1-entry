@@ -606,11 +606,11 @@ export function isBridgeProduct(p: SnapshotProtocol): boolean {
 
 /**
  * The farm weight: how much of a row's implied value a farmer can actually reach. A custodial
- * exchange, a Bitcoin-only protocol and a protocol with no chain are 0.25 (the plan there is a
- * deposit, not a farm); a staked product or a bridge is 0.5 (the value sits in the asset it stakes,
- * or passes through it); a protocol below the floor is 0.5; every other on-chain protocol is 1.
- * The board ranks by implied value times this weight, so the first row is always a farmable one,
- * never a staked, bridged or ghost row.
+ * exchange, a Bitcoin-only protocol, a protocol with no chain, a staked product and a bridge are
+ * 0.25 (a staked product's value is the asset it stakes and a bridge's passes through it: neither
+ * is a position of its own to farm); a protocol below the floor is 0.5; every other on-chain
+ * protocol is 1. The board ranks by implied value times this weight, so the first rows are always
+ * farmable ones, never a staked, bridged or ghost row.
  */
 export function farmWeightOf(p: SnapshotProtocol, floor: number): { weight: number; note: string } {
   const kind = (p.category ?? '').toLowerCase();
@@ -618,8 +618,8 @@ export function farmWeightOf(p: SnapshotProtocol, floor: number): { weight: numb
   if (kind.includes('cex') || kind.includes('exchange')) return { weight: 0.25, note: 'a custodial venue, the plan is a deposit' };
   const onChain = p.chains.filter((c) => !NO_FARM_CHAIN.has(c.toLowerCase()));
   if (onChain.length === 0) return { weight: 0.25, note: 'Bitcoin only, no smart contracts' };
-  if (isStakedProduct(p)) return { weight: 0.5, note: 'a staked product, the value is the staked asset' };
-  if (isBridgeProduct(p)) return { weight: 0.5, note: 'a bridge, the value is the asset it moves, not a position' };
+  if (isStakedProduct(p)) return { weight: 0.25, note: 'a staked product, the value is the staked asset' };
+  if (isBridgeProduct(p)) return { weight: 0.25, note: 'a bridge, the value is the asset it moves, not a position' };
   if (p.tvl_usd < floor) return { weight: 0.5, note: 'thin, below the floor' };
   return { weight: 1, note: `on-chain on ${onChain[0]}` };
 }
@@ -845,8 +845,11 @@ export function boardIssue(board: BoardRow[], snapshot: Snapshot): string | null
     if (!(board[i]!.farm_economics.capital_usd > 0) || !(board[i]!.farm_economics.gas_total_usd > 0)) return `row ${board[i]!.slug} has no farm economics`;
   }
   if (board[0]!.ghost !== 'active' || board[0]!.farm_weight < 1) return `rank 1 ${board[0]!.slug} is a ghost (${board[0]!.ghost}, weight ${board[0]!.farm_weight})`;
-  if (isStakedProduct(board[0]!.source)) return `rank 1 ${board[0]!.slug} is a staked product`;
-  if (isBridgeProduct(board[0]!.source)) return `rank 1 ${board[0]!.slug} is a bridge`;
+  for (const row of board.slice(0, 3)) {
+    if (row.farm_weight < 1) return `rank ${row.rank} ${row.slug} is not a full farm row (weight ${row.farm_weight})`;
+    if (isStakedProduct(row.source)) return `rank ${row.rank} ${row.slug} is a staked product`;
+    if (isBridgeProduct(row.source)) return `rank ${row.rank} ${row.slug} is a bridge`;
+  }
   for (const slug of snapshot.watchlist) if (!seen.has(slug)) return `the watchlist's ${slug} is not on the board`;
   const values = new Set(board.map((r) => r.implied_value_usd));
   if (board.length > 1 && values.size === 1) return 'every implied value is the same';

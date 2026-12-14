@@ -80,6 +80,7 @@
   const sizeOnly = R.model.variants.find((v) => v.name === 'size');
   const evidence = [
     ['The ledger', `${c.protocols} protocols \u00b7 ${c.watchlist} watchlist \u00b7 ${c.live} live \u00b7 ${c.pre_token} scored`],
+    ['Fitted \u00b7 calibrated', `${R.model.fitted_on} multiples at \u03bb = ${R.model.lambda} \u00b7 ${R.model.calibration.length} bins (error ${num(calibErr)})`],
     ['Held out twice: MAE', R.model.holdout.map((h) => num(h.mae)).join(' / ')],
     ['Held out twice: med APE', R.model.holdout.map((h) => num(h.median_ape)).join(' / ')],
     ['5-fold CV MAE', sizeOnly ? `${num(R.model.cv_mae)} (size only ${num(sizeOnly.cv_mae)})` : num(R.model.cv_mae)],
@@ -109,8 +110,41 @@
     $('cover-calib').append(cell);
   }
 
-  // Board rows on the cover: the top four, each with its farm economics, no click needed.
-  $('cover-rows-note').textContent = `Top 3 of ${R.rows.length}, ranked by implied value \u00d7 farm weight. Click one for its full plan.`;
+  // The net on each day of a row's hold, at the row's own capital, multiple and gas: the same
+  // pro-rata arithmetic as the Farm Desk, drawn small. A day is positive once the reward passes
+  // the gas charged by then; the strip is the row's whole hold, day by day, not one point.
+  function daySeries(r) {
+    const e = r.farm_economics;
+    const days = [];
+    for (let d = 1; d <= e.hold_days; d++) {
+      const reward = e.capital_usd * r.multiple * (d / e.hold_days);
+      const gas = e.gas_setup_usd + e.gas_weekly_usd * Math.ceil(d / 7);
+      days.push({ day: d, reward, gas, net: reward - gas });
+    }
+    return days;
+  }
+  function dayStrip(r) {
+    const days = daySeries(r);
+    const maxAbs = Math.max(1, ...days.map((d) => Math.abs(d.net)));
+    const strip = el('div', 'cover-days');
+    for (const d of days) {
+      const col = el('div', 'col');
+      const up = el('div', 'up');
+      const down = el('div', 'down');
+      const bar = el('i', d.net < 0 ? 'neg' : 'pos');
+      bar.style.height = `${Math.max(1, (Math.abs(d.net) / maxAbs) * 13).toFixed(1)}px`;
+      bar.title = `day ${d.day}: net ${signed(d.net)} (reward $${d.reward.toFixed(2)}, gas $${d.gas.toFixed(2)})`;
+      if (d.net < 0) down.append(bar);
+      else up.append(bar);
+      col.append(up, down);
+      strip.append(col);
+    }
+    return strip;
+  }
+
+  // Board rows on the cover: the top three, each with its farm economics and its day-by-day net,
+  // no click needed.
+  $('cover-rows-note').textContent = `Top 3 of ${R.rows.length}, ranked by implied value \u00d7 farm weight. The strip is each row's net on every day of its hold. Click one for its full plan.`;
   for (const r of R.rows.slice(0, 3)) {
     const e = r.farm_economics;
     const row = el('button', 'cover-row');
@@ -127,7 +161,14 @@
       el('span', 'sub', `break-even ${mult(e.break_even_multiple)}`),
       el('b', 'cover-row-implied', usd(r.implied_value_usd)),
     );
-    row.append(head);
+    const days = daySeries(r);
+    const firstPositive = days.find((d) => d.net >= 0);
+    const daysCap = el('div', 'cover-days-cap');
+    daysCap.append(
+      el('span', '', `net by day, 1 to ${e.hold_days}`),
+      el('span', '', `${signed(Math.min(...days.map((d) => d.net)))} to ${signed(Math.max(...days.map((d) => d.net)))} \u00b7 break-even ${firstPositive ? `day ${firstPositive.day}` : 'past the hold'}`),
+    );
+    row.append(head, dayStrip(r), daysCap);
     $('cover-rows').append(row);
   }
 
