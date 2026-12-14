@@ -20,7 +20,8 @@ protocol's model terms and farm plan, a Farm Desk, and a separate view for the l
 aside. The Farm Desk takes one protocol at a time: a day slider over its hold, a logarithmic
 multiple slider, a capital slider, the net day by day as a bar strip around the break-even line,
 and CSV and JSON export of the whole series. It is the same pro-rata arithmetic as the row's
-economics, opened up, and a deep link (`#view=desk`) captures it.
+economics, opened up: the row's detail panel hands the row to the desk, so the numbers are exposed
+in one place, and a deep link (`#view=desk`) captures it.
 
 ## Run it
 
@@ -45,10 +46,12 @@ around the row's own multiple: the live set's p10 and p90 spread about its media
 below the median is not given the median's upside. The point estimate is never the only number.
 
 The board ranks by implied value times a farm weight: 1 for an on-chain protocol at or above the
-floor, 0.5 below it or for a staked product (liquid staking, restaking: the value is the asset it
-stakes), and 0.25 for a custodial exchange, a Bitcoin-only protocol or one with no chain recorded,
-where the plan is a deposit rather than a farm. The board's own gate refuses a rank 1 that is a
-staked product or a ghost, so rank 1 is always a farmable on-chain row. Each row also carries its
+floor, 0.5 below it, for a staked product (liquid staking, restaking: the value is the asset it
+stakes) or for a bridge (the value is the asset it moves, and the house's watchlist rule leaves
+Bridge out), and 0.25 for a custodial exchange, a Bitcoin-only protocol or one with no chain
+recorded, where the plan is a deposit rather than a farm. The board's own gate refuses a rank 1
+that is a staked product, a bridge or a ghost, so rank 1 is always a farmable on-chain row. Each
+row also carries its
 farm economics: the capital (by TVL), the gas (a setup fee plus a weekly fee over the hold), the
 break-even multiple (the gas over the capital), the net at the model's multiple and at the live p10
 and p90 scaled the same way, the net per hour over the hold, and a one-word verdict (farm when the

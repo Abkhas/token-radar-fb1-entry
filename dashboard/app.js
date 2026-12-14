@@ -79,6 +79,7 @@
 
   const sizeOnly = R.model.variants.find((v) => v.name === 'size');
   const evidence = [
+    ['The ledger', `${c.protocols} protocols \u00b7 ${c.watchlist} watchlist \u00b7 ${c.live} live \u00b7 ${c.pre_token} scored`],
     ['Held out twice: MAE', R.model.holdout.map((h) => num(h.mae)).join(' / ')],
     ['Held out twice: med APE', R.model.holdout.map((h) => num(h.median_ape)).join(' / ')],
     ['5-fold CV MAE', sizeOnly ? `${num(R.model.cv_mae)} (size only ${num(sizeOnly.cv_mae)})` : num(R.model.cv_mae)],
@@ -150,7 +151,10 @@
     );
     const steps = el('ol', 'pick-steps');
     for (const s of top.farm_steps) steps.append(el('li', '', s));
-    pick.append(head, line, steps);
+    const toDesk = el('button', 'button', `Open #${top.rank} in the Farm Desk`);
+    toDesk.type = 'button';
+    toDesk.addEventListener('click', () => openDesk(top.slug));
+    pick.append(head, line, steps, toDesk);
   }
 
   // ---------------------------------------------------------------- the model panel
@@ -191,11 +195,12 @@
   );
   $('formula').replaceChildren(f);
 
-  // The proof line: one sentence saying what was fitted, how it was scored, and how well it calibrates.
+  // The proof line: one sentence saying what was fitted, over which ledger, how it was scored, and
+  // how well it calibrates.
   $('proof').append(
     el('b', '', 'The proof: '),
     document.createTextNode(
-      `${R.model.fitted_on} live-token multiples fitted by ridge at \u03bb = ${R.model.lambda}; 5-fold CV MAE ${num(R.model.cv_mae)}; held out twice MAE ${R.model.holdout.map((h) => num(h.mae)).join(' / ')}; calibration error ${num(calibErr)} (mean |log observed/predicted| over ${R.model.calibration.length} bins). The same modelMultiple() prices every row.`,
+      `the ledger of ${c.protocols} protocols (${c.watchlist} on the watchlist, ${c.live} live, ${c.pre_token} scored): ${R.model.fitted_on} live-token multiples fitted by ridge at \u03bb = ${R.model.lambda}, calibrated in ${R.model.calibration.length} bins (error ${num(calibErr)}, mean |log observed/predicted|); 5-fold CV MAE ${num(R.model.cv_mae)}; held out twice MAE ${R.model.holdout.map((h) => num(h.mae)).join(' / ')}. The same modelMultiple() prices every row.`,
     ),
   );
 
@@ -400,7 +405,10 @@
         d.append(el('span', '', k), el('b', '', v));
         eg.append(d);
       }
-      ec.append(eg, el('p', 'note', 'The reward is assumed pro-rata to the position\u2019s share of TVL, so it is capital times the multiple; the capital is returned and only the gas is a cost.'));
+      const toDesk = el('button', 'button primary', 'Open this row in the Farm Desk');
+      toDesk.type = 'button';
+      toDesk.addEventListener('click', () => openDesk(r.slug));
+      ec.append(eg, el('p', 'note', 'The reward is assumed pro-rata to the position\u2019s share of TVL, so it is capital times the multiple; the capital is returned and only the gas is a cost.'), toDesk);
       body.append(ec);
 
       const plan = el('section', 'detail-section');
@@ -556,7 +564,7 @@
       col.append(up, down);
       days.append(col);
     }
-    $('desk-days-cap').textContent = `day ${pts.days} \u00b7 the line is break-even \u00b7 net ${signedUsd(Math.min(...curve.map((c) => c.net)))} to ${signedUsd(Math.max(...curve.map((c) => c.net)))}`;
+    $('desk-days-cap').textContent = `day ${pts.d} selected \u00b7 bars are the net on each day, 1 to ${pts.days} \u00b7 net ${signedUsd(Math.min(...curve.map((c) => c.net)))} to ${signedUsd(Math.max(...curve.map((c) => c.net)))}`;
     $('desk-note').textContent = `#${r.rank} ${r.name}: TVL ${usd(r.tvl_usd)} \u2192 implied ${usd(r.implied_value_usd)}; the row's verdict is ${verdictOf(e)} at ${mult(r.multiple)} over ${e.hold_days} days. The reward is pro-rata to your share of TVL, so it is capital \u00d7 multiple \u00d7 day/hold; gas is $${e.gas_setup_usd} setup plus $${e.gas_weekly_usd} a week, and the capital comes back.`;
   }
 
@@ -610,16 +618,30 @@
     )}\n`;
   }
 
+  const deskReset = () => {
+    const r = deskRow();
+    desk.capital = r.farm_economics.capital_usd;
+    desk.multiple = r.multiple;
+    desk.day = r.farm_economics.hold_days;
+  };
+
+  // The detail panel hands the row to the desk, so the desk is the exposed place for the numbers,
+  // not a second copy inside the panel.
+  function openDesk(slug) {
+    desk.slug = slug;
+    if ($('desk-row').querySelector(`option[value="${CSS.escape(slug)}"]`)) $('desk-row').value = slug;
+    deskReset();
+    syncDesk();
+    renderDesk();
+    close();
+    $('desk').scrollIntoView({ block: 'start' });
+  }
+
   function initDesk() {
     if (!R.rows.length) return;
     const pick = $('desk-row');
     for (const r of R.rows) pick.append(new Option(`#${r.rank} ${r.name} \u00b7 ${verdictOf(r.farm_economics)}`, r.slug));
-    const reset = () => {
-      const r = deskRow();
-      desk.capital = r.farm_economics.capital_usd;
-      desk.multiple = r.multiple;
-      desk.day = r.farm_economics.hold_days;
-    };
+    const reset = deskReset;
     reset();
     pick.value = desk.slug;
     pick.addEventListener('change', (ev) => {
@@ -667,6 +689,7 @@
   if (view === 'board' || view === 'model' || view === 'desk') document.documentElement.dataset.view = view;
   render();
   initDesk();
+
   const linked = hash.get('slug');
   if (linked && (R.rows.some((r) => r.slug === linked) || R.live.some((r) => r.slug === linked))) open(linked);
 })();
